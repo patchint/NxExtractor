@@ -1,0 +1,56 @@
+name: NxExtractor Linux Build
+
+on:
+  push:
+    branches:
+      - feature/raw-romfs-export
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Select .NET 8
+        run: |
+          echo '{"sdk":{"version":"8.0.100","rollForward":"latestFeature","allowPrerelease":false}}' > global.json
+          dotnet --version
+
+      - name: Build Linux application
+        run: |
+          dotnet publish macos/NxExtractor.Mac.csproj \
+            -c Release \
+            -r linux-x64 \
+            --self-contained true \
+            -o dist/nxextractor
+
+      - name: Package
+        run: |
+          cp LICENSE* dist/nxextractor/
+
+          tar -C dist -czf \
+            nxextractor-linux-x86_64.tar.gz nxextractor
+
+          sha256sum nxextractor-linux-x86_64.tar.gz \
+            > nxextractor-linux-x86_64.tar.gz.sha256
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: nxextractor-linux-x86_64
+          path: |
+            nxextractor-linux-x86_64.tar.gz
+            nxextractor-linux-x86_64.tar.gz.sha256
+          retention-days: 30
+          if-no-files-found: error

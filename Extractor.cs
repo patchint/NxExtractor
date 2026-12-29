@@ -308,10 +308,86 @@ public sealed class Extractor : IDisposable
             try
             {
                 IFileSystem romfs = patch != null
-                    ? baseNca.Nca.OpenFileSystemWithPatch(patch.Nca, NcaSectionType.Data, IntegrityCheckLevel.None)
-                    : baseNca.Nca.OpenFileSystem(NcaSectionType.Data, IntegrityCheckLevel.None);
+                    ? baseNca.Nca.OpenFileSystemWithPatch(patch.Nca, NcaSectionType.Data, IntegrityCheckLevel.ErrorOnInvalid)
+                    : baseNca.Nca.OpenFileSystem(NcaSectionType.Data, IntegrityCheckLevel.ErrorOnInvalid);
                 _log(L.F("logExtracting", patch != null ? L.T("romfsWithUpdate") : "RomFS", outDir));
                 romfs.Extract(outDir, _progress);
+                // Export the verified storage as a raw image.
+                using var storage = patch != null
+                    ? baseNca.Nca.OpenStorageWithPatch(
+                        patch.Nca,
+                        NcaSectionType.Data,
+                        IntegrityCheckLevel.ErrorOnInvalid)
+                    : baseNca.Nca.OpenStorage(
+                        NcaSectionType.Data,
+                        IntegrityCheckLevel.ErrorOnInvalid);
+
+                storage.GetSize(out long imageSize).ThrowIfFailure();
+
+                string imagePath = outDir + ".bin";
+                string temporaryPath = imagePath + ".partial";
+
+                try
+                {
+                    byte[] buffer = new byte[8 * 1024 * 1024];
+
+                    using var digest =
+                        System.Security.Cryptography.IncrementalHash.CreateHash(
+                            System.Security.Cryptography.HashAlgorithmName.SHA256);
+
+                    using (var output = new System.IO.FileStream(
+                        temporaryPath,
+                        System.IO.FileMode.CreateNew,
+                        System.IO.FileAccess.Write))
+                    {
+                        for (long offset = 0; offset < imageSize;)
+                        {
+                            int count = (int)Math.Min(
+                                buffer.Length, imageSize - offset);
+
+                            storage.Read(
+                                offset,
+                                buffer.AsSpan(0, count)
+                            ).ThrowIfFailure();
+
+                            digest.AppendData(buffer, 0, count);
+                            output.Write(buffer, 0, count);
+                            offset += count;
+                        }
+                    }
+
+                    System.IO.File.Move(temporaryPath, imagePath);
+
+                    var verification = new
+                    {
+                        schema = 1,
+                        backend = "LibHac 0.19.0",
+                        integrity = "ErrorOnInvalid",
+                        size = imageSize,
+                        sha256 = Convert.ToHexString(
+                            digest.GetHashAndReset()
+                        ).ToLowerInvariant()
+                    };
+
+                    System.IO.File.WriteAllText(
+                        imagePath + ".verify.json",
+                        System.Text.Json.JsonSerializer.Serialize(
+                            verification,
+                            new System.Text.Json.JsonSerializerOptions
+                            {
+                                WriteIndented = true
+                            }
+                        )
+                    );
+                }
+                finally
+                {
+                    if (System.IO.File.Exists(temporaryPath))
+                        System.IO.File.Delete(temporaryPath);
+                }
+
+                _log("Verified raw storage exported: " + imagePath);
+
             }
             catch (Exception ex)
             {
@@ -326,7 +402,7 @@ public sealed class Extractor : IDisposable
         {
             if (!nca.CanOpenSection(type)) { _log(L.F("noSection", label)); return; }
             _log(L.F("logExtracting", label, outDir));
-            nca.OpenFileSystem(type, IntegrityCheckLevel.None).Extract(outDir, _progress);
+            nca.OpenFileSystem(type, IntegrityCheckLevel.ErrorOnInvalid).Extract(outDir, _progress);
         }
         catch (Exception ex)
         {
@@ -344,7 +420,7 @@ public sealed class Extractor : IDisposable
             string dir = GameDir(group.Key);
             try
             {
-                var fs = ctrl.Nca.OpenFileSystem(NcaSectionType.Data, IntegrityCheckLevel.None);
+                var fs = ctrl.Nca.OpenFileSystem(NcaSectionType.Data, IntegrityCheckLevel.ErrorOnInvalid);
                 string ctrlDir = Path.Combine(dir, "control");
                 fs.Extract(ctrlDir, _progress);
                 string nacp = Path.Combine(ctrlDir, "control.nacp");

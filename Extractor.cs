@@ -22,6 +22,8 @@ public sealed class ExtractOptions
     public string BaseFile, UpdateFile;
     public List<string> DlcFiles = new();
     public bool ExeFs = true, RomFs = true, Nacp = true, DlcRomFs = true;
+    // Independent of the loose-files RomFS option. Default to the upstream extraction behavior.
+    public bool RawRomFs = false;
 }
 
 public sealed class Extractor : IDisposable
@@ -60,6 +62,12 @@ public sealed class Extractor : IDisposable
 
     public void Run()
     {
+        // The raw export applies only to the existing NCA-based extraction path.
+        if (_o.RawRomFs && (string.IsNullOrWhiteSpace(_o.BaseFile) ||
+            new[] { _o.BaseFile, _o.UpdateFile }.Any(p =>
+                !string.IsNullOrEmpty(p) && (IsNup(p) || NxFormat.IsNx(p)))))
+            throw new InvalidOperationException(L.T("rawRomFsNeedsBase"));
+
         _tempDir = Path.Combine(_o.OutputDir, ".nxextractor_tmp");
         Directory.CreateDirectory(_tempDir);
 
@@ -80,6 +88,9 @@ public sealed class Extractor : IDisposable
         var programs = _ncas.Where(n => n.Type == NcaContentType.Program).ToList();
         var basePrograms = programs.Where(n => !IsPatch(n.Nca)).ToList();
         var patchPrograms = programs.Where(n => IsPatch(n.Nca)).ToList();
+
+        if (_o.RawRomFs && basePrograms.Count == 0)
+            throw new InvalidOperationException(L.T("rawRomFsNeedsBase"));
 
         foreach (var bp in basePrograms)
             ExtractProgram(bp, patchPrograms.FirstOrDefault(p => p.TitleId == bp.TitleId));
@@ -312,88 +323,99 @@ public sealed class Extractor : IDisposable
                     : baseNca.Nca.OpenFileSystem(NcaSectionType.Data, IntegrityCheckLevel.ErrorOnInvalid);
                 _log(L.F("logExtracting", patch != null ? L.T("romfsWithUpdate") : "RomFS", outDir));
                 romfs.Extract(outDir, _progress);
-                // Export the verified storage as a raw image.
-                using var storage = patch != null
-                    ? baseNca.Nca.OpenStorageWithPatch(
-                        patch.Nca,
-                        NcaSectionType.Data,
-                        IntegrityCheckLevel.ErrorOnInvalid)
-                    : baseNca.Nca.OpenStorage(
-                        NcaSectionType.Data,
-                        IntegrityCheckLevel.ErrorOnInvalid);
-
-                storage.GetSize(out long imageSize).ThrowIfFailure();
-
-                string imagePath = outDir + ".bin";
-                string temporaryPath = imagePath + ".partial";
-
-                try
-                {
-                    byte[] buffer = new byte[8 * 1024 * 1024];
-
-                    using var digest =
-                        System.Security.Cryptography.IncrementalHash.CreateHash(
-                            System.Security.Cryptography.HashAlgorithmName.SHA256);
-
-                    using (var output = new System.IO.FileStream(
-                        temporaryPath,
-                        System.IO.FileMode.CreateNew,
-                        System.IO.FileAccess.Write))
-                    {
-                        for (long offset = 0; offset < imageSize;)
-                        {
-                            int count = (int)Math.Min(
-                                buffer.Length, imageSize - offset);
-
-                            storage.Read(
-                                offset,
-                                buffer.AsSpan(0, count)
-                            ).ThrowIfFailure();
-
-                            digest.AppendData(buffer, 0, count);
-                            output.Write(buffer, 0, count);
-                            offset += count;
-                        }
-                    }
-
-                    System.IO.File.Move(temporaryPath, imagePath);
-
-                    var verification = new
-                    {
-                        schema = 1,
-                        backend = "LibHac 0.19.0",
-                        integrity = "ErrorOnInvalid",
-                        size = imageSize,
-                        sha256 = Convert.ToHexString(
-                            digest.GetHashAndReset()
-                        ).ToLowerInvariant()
-                    };
-
-                    System.IO.File.WriteAllText(
-                        imagePath + ".verify.json",
-                        System.Text.Json.JsonSerializer.Serialize(
-                            verification,
-                            new System.Text.Json.JsonSerializerOptions
-                            {
-                                WriteIndented = true
-                            }
-                        )
-                    );
-                }
-                finally
-                {
-                    if (System.IO.File.Exists(temporaryPath))
-                        System.IO.File.Delete(temporaryPath);
-                }
-
-                _log("Verified raw storage exported: " + imagePath);
-
             }
             catch (Exception ex)
             {
                 _log($"  [!] RomFS: {ex.Message}");
             }
         }
+
+        // Raw-only never opens or extracts the loose-files filesystem.
+        // Do not swallow export failures: the caller must not show a success dialog.
+        if (_o.RawRomFs)
+        {
+            if (!baseNca.Nca.CanOpenSection(NcaSectionType.Data))
+                throw new InvalidDataException(L.F("noSection", "RomFS"));
+            ExportRawRomFs(baseNca, patch, dir);
+        }
+    }
+
+    private void ExportRawRomFs(NcaEntry baseNca, NcaEntry patch, string dir)
+    {
+        Directory.CreateDirectory(dir);
+        string imagePath = Path.Combine(dir, "romfs.bin");
+        string receiptPath = imagePath + ".verify.json";
+        if (File.Exists(imagePath) || Directory.Exists(imagePath) ||
+            File.Exists(receiptPath) || Directory.Exists(receiptPath))
+            throw new IOException(L.F("rawRomFsExists", imagePath));
+
+        // Keep the existing verified LibHac storage path; only the output mode changes.
+        using var storage = patch != null
+            ? baseNca.Nca.OpenStorageWithPatch(
+                patch.Nca, NcaSectionType.Data, IntegrityCheckLevel.ErrorOnInvalid)
+            : baseNca.Nca.OpenStorage(
+                NcaSectionType.Data, IntegrityCheckLevel.ErrorOnInvalid);
+        storage.GetSize(out long imageSize).ThrowIfFailure();
+        if (imageSize <= 0)
+            throw new InvalidDataException(L.T("rawRomFsEmpty"));
+
+        _log(L.F("logRawRomFs", imagePath));
+        _progress?.SetTotal(imageSize);
+
+        // Stage both files on the destination filesystem. Publish the receipt last
+        // and never replace output from a previous run.
+        string stage = Path.Combine(dir, ".raw-romfs-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(stage);
+        string tempImage = Path.Combine(stage, "romfs.bin");
+        string tempReceipt = tempImage + ".verify.json";
+        bool imagePublished = false;
+        try
+        {
+            byte[] buffer = new byte[8 * 1024 * 1024];
+            using var digest = System.Security.Cryptography.IncrementalHash.CreateHash(
+                System.Security.Cryptography.HashAlgorithmName.SHA256);
+
+            using (var output = new FileStream(tempImage, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                for (long offset = 0; offset < imageSize;)
+                {
+                    int count = (int)Math.Min(buffer.Length, imageSize - offset);
+                    storage.Read(offset, buffer.AsSpan(0, count)).ThrowIfFailure();
+                    digest.AppendData(buffer, 0, count);
+                    output.Write(buffer, 0, count);
+                    offset += count;
+                    _progress?.Report(offset);
+                }
+            }
+
+            var verification = new
+            {
+                schema = 1,
+                backend = "LibHac 0.19.0",
+                integrity = "ErrorOnInvalid",
+                size = imageSize,
+                sha256 = Convert.ToHexString(digest.GetHashAndReset()).ToLowerInvariant()
+            };
+            File.WriteAllText(tempReceipt, System.Text.Json.JsonSerializer.Serialize(
+                verification, new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
+
+            File.Move(tempImage, imagePath);
+            imagePublished = true;
+            File.Move(tempReceipt, receiptPath);
+        }
+        catch
+        {
+            // If publication of the receipt fails, remove only the image we just published.
+            if (imagePublished) File.Delete(imagePath);
+            throw;
+        }
+        finally
+        {
+            // Keep the original error if temporary cleanup itself fails.
+            try { Directory.Delete(stage, true); } catch { }
+        }
+
+        _log(L.F("logRawRomFsDone", imagePath));
     }
 
     private void ExtractSection(Nca nca, NcaSectionType type, string outDir, string label)

@@ -67,6 +67,8 @@ public partial class MainWindow : Window
         DlcRemove.Content = L.T("remove");
         OutputHeader.Text = L.T("output");
         OutLabel.Text = L.T("folder");
+        RomCheck.Content = L.T("romFsFiles");
+        RawRomCheck.Content = L.T("rawRomFs");
         NacpCheck.Content = L.T("nacpIcons");
         DlcCheck.Content = "DLC RomFS";
         ExtractButton.Content = L.T("extractBtn");
@@ -190,6 +192,7 @@ public partial class MainWindow : Window
             DlcFiles = _dlc.ToList(),
             ExeFs = ExeCheck.IsChecked == true,
             RomFs = RomCheck.IsChecked == true,
+            RawRomFs = RawRomCheck.IsChecked == true,
             Nacp = NacpCheck.IsChecked == true,
             DlcRomFs = DlcCheck.IsChecked == true
         };

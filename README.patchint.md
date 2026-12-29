@@ -22,6 +22,21 @@ https://github.com/patchint/NxExtractor/releases
     cd nxextractor
     ./NxExtractor
 
+## RomFS output modes
+
+In the Extract tab, independently select:
+
+- **RomFS (files)**: extract the directory tree, the default.
+- **Raw RomFS (.bin + receipt)**: export only the raw image and its SHA-256 receipt, without extracting the directory tree.
+- Both options: produce both outputs when needed.
+
+For a raw-only export, uncheck RomFS (files) and any other outputs you do not
+need. Use a new or empty output folder; existing raw images and receipts
+are not overwritten. The raw option uses the existing NCA-based extraction
+path with strict integrity checking, not the NX/NUP handlers.
+The progress bar tracks the raw image bytes. An export failure is reported
+as an error rather than success.
+
 ## Export receipts
 
 Raw storage exports are accompanied by a verification JSON file

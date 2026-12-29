@@ -8,7 +8,8 @@ public sealed class MainForm : Form
     private readonly TextBox _prod = new(), _title = new(), _base = new(), _update = new(), _out = new();
     private readonly ListBox _dlc = new() { SelectionMode = SelectionMode.MultiExtended, IntegralHeight = false };
     private readonly CheckBox _cExe = new() { Text = "ExeFS", Checked = true, AutoSize = true };
-    private readonly CheckBox _cRom = new() { Text = "RomFS", Checked = true, AutoSize = true };
+    private readonly CheckBox _cRom = new() { Checked = true, AutoSize = true };
+    private readonly CheckBox _cRawRom = new() { Checked = false, AutoSize = true };
     private readonly CheckBox _cNacp = new() { Checked = true, AutoSize = true };
     private readonly CheckBox _cDlc = new() { Text = "DLC RomFS", Checked = true, AutoSize = true };
     private readonly Button _go = new() { Height = 36, Dock = DockStyle.Fill };
@@ -91,13 +92,18 @@ public sealed class MainForm : Form
         dlcGroup.Controls.Add(dlcButtons);
         root.Controls.Add(dlcGroup);
 
+        Loc(_cRom, "romFsFiles");
+        Loc(_cRawRom, "rawRomFs");
         Loc(_cNacp, "nacpIcons");
         var opts = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true };
         opts.Controls.AddRange(new Control[] { _cExe, _cRom, _cNacp, _cDlc });
+        var rawOpts = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true };
+        rawOpts.Controls.Add(_cRawRom);
         root.Controls.Add(Group("output", new Control[]
         {
             Row("folder", _out, BrowseFolder(_out)),
-            opts
+            opts,
+            rawOpts
         }));
 
         Loc(_go, "extractBtn");
@@ -506,7 +512,8 @@ public sealed class MainForm : Form
             ProdKeys = _prod.Text.Trim(), TitleKeys = _title.Text.Trim(), OutputDir = _out.Text.Trim(),
             BaseFile = _base.Text.Trim(), UpdateFile = _update.Text.Trim(),
             DlcFiles = _dlc.Items.Cast<string>().ToList(),
-            ExeFs = _cExe.Checked, RomFs = _cRom.Checked, Nacp = _cNacp.Checked, DlcRomFs = _cDlc.Checked
+            ExeFs = _cExe.Checked, RomFs = _cRom.Checked, RawRomFs = _cRawRom.Checked,
+            Nacp = _cNacp.Checked, DlcRomFs = _cDlc.Checked
         };
 
         string err =

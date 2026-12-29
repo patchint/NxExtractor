@@ -65,10 +65,11 @@
               </Grid>
               <StackPanel Orientation="Horizontal" Spacing="16">
                 <CheckBox Name="ExeCheck" IsChecked="True" Content="ExeFS" />
-                <CheckBox Name="RomCheck" IsChecked="True" Content="RomFS" />
+                <CheckBox Name="RomCheck" IsChecked="True" />
                 <CheckBox Name="NacpCheck" IsChecked="True" />
                 <CheckBox Name="DlcCheck" IsChecked="True" Content="DLC RomFS" />
               </StackPanel>
+              <CheckBox Name="RawRomCheck" IsChecked="False" />
             </StackPanel>
           </Border>
 

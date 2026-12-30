@@ -1,4 +1,4 @@
-name: NxExtractor Linux Build
+name: NxExtractor Build (Linux and Windows)
 
 on:
   push:
@@ -14,9 +14,9 @@ permissions:
 
 jobs:
   build:
+    name: Linux x86-64
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-
     steps:
       - uses: actions/checkout@v4
 
@@ -31,21 +31,13 @@ jobs:
 
       - name: Build Linux application
         run: |
-          dotnet publish macos/NxExtractor.Mac.csproj \
-            -c Release \
-            -r linux-x64 \
-            --self-contained true \
-            -o dist/nxextractor
+          dotnet publish macos/NxExtractor.Mac.csproj -c Release -r linux-x64 --self-contained true -o dist/nxextractor
 
       - name: Package
         run: |
           cp LICENSE* dist/nxextractor/
-
-          tar -C dist -czf \
-            nxextractor-linux-x86_64.tar.gz nxextractor
-
-          sha256sum nxextractor-linux-x86_64.tar.gz \
-            > nxextractor-linux-x86_64.tar.gz.sha256
+          tar -C dist -czf nxextractor-linux-x86_64.tar.gz nxextractor
+          sha256sum nxextractor-linux-x86_64.tar.gz > nxextractor-linux-x86_64.tar.gz.sha256
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
@@ -57,29 +49,85 @@ jobs:
           retention-days: 30
           if-no-files-found: error
 
+  build-windows:
+    name: Windows x86-64
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Select .NET 8
+        shell: pwsh
+        run: |
+          '{"sdk":{"version":"8.0.100","rollForward":"latestFeature","allowPrerelease":false}}' | Set-Content -Encoding ascii global.json
+          dotnet --version
+
+      - name: Build Windows Forms application
+        shell: pwsh
+        run: |
+          dotnet publish NxExtractor.csproj -c Release -r win-x64 --self-contained true -o dist/nxextractor
+
+      - name: Package Windows application
+        shell: pwsh
+        run: |
+          Get-Item dist/nxextractor/NxExtractor.exe -ErrorAction Stop
+          Copy-Item LICENSE* dist/nxextractor/
+          if (Test-Path native/nxformat-LICENSE.txt) {
+            Copy-Item native/nxformat-LICENSE.txt dist/nxextractor/
+          }
+          Compress-Archive -Path dist/nxextractor -DestinationPath nxextractor-windows-x86_64.zip
+
+      - name: Write SHA-256 checksum
+        shell: pwsh
+        run: |
+          $archive = 'nxextractor-windows-x86_64.zip'
+          $hash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+          [IO.File]::WriteAllText((Join-Path (Get-Location).Path "$archive.sha256"), "$hash  $archive" + [char]10, [Text.Encoding]::ASCII)
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: nxextractor-windows-x86_64
+          path: |
+            nxextractor-windows-x86_64.zip
+            nxextractor-windows-x86_64.zip.sha256
+          retention-days: 30
+          if-no-files-found: error
+
   release:
     name: Publish GitHub Release
-    needs: build
+    needs: [build, build-windows]
     runs-on: ubuntu-24.04
-
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/patchint-v')
 
     permissions:
       contents: write
 
     steps:
-      - name: Download build artifact
+      - name: Download Linux artifact
         uses: actions/download-artifact@v4
         with:
           name: nxextractor-linux-x86_64
           path: release
 
-      - name: Verify checksum
+      - name: Download Windows artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: nxextractor-windows-x86_64
+          path: release
+
+      - name: Verify checksums
         working-directory: release
-        run: sha256sum -c nxextractor-linux-x86_64.tar.gz.sha256
+        run: |
+          sha256sum -c nxextractor-linux-x86_64.tar.gz.sha256
+          sha256sum -c nxextractor-windows-x86_64.zip.sha256
 
       - name: Publish prerelease
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME"             --repo "$GITHUB_REPOSITORY"             --verify-tag             --prerelease             --title "NxExtractor Linux $GITHUB_REF_NAME"             --notes "Experimental Linux x86-64 build. Unofficial fork. Contains only open-source launcher/tool files. Local extraction reports do not independently establish authenticity."             release/nxextractor-linux-x86_64.tar.gz             release/nxextractor-linux-x86_64.tar.gz.sha256
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease --title "NxExtractor Linux and Windows $GITHUB_REF_NAME" --notes "Experimental Linux and Windows x86-64 builds. Unofficial fork. Contains only launcher/tool files. Local extraction reports do not independently establish authenticity." release/nxextractor-linux-x86_64.tar.gz release/nxextractor-linux-x86_64.tar.gz.sha256 release/nxextractor-windows-x86_64.zip release/nxextractor-windows-x86_64.zip.sha256
